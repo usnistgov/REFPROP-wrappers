@@ -51,6 +51,11 @@
 //                    3) Update Mathcad Prime documentation PDF
 //                    4) Update README.md for REFPROP10 High-Level API
 //                    5) Update Refprop.htm web page with new function listings
+//  12/16/26    JPH   Startup fixes and CMake build for Mathcad Prime (2.1.1)
+//                    1) Check the length of NIST_PATH and the REFPROP folder path before copying them
+//                    2) Accept REFPROP versions such as 9.2.0 that were rejected as older than 9.1.1
+//                    3) Show the REFPROP version found when it is rejected
+//                    4) Add version information to the Mathcad Prime DLL
 //
 
 #ifdef _MSC_VER
@@ -87,7 +92,7 @@ enum { MC_STRING = STRING }; // Substitute enumeration variable MC_STRING for ST
 #include <fstream>
 
 // RefProp Mathcad Add-in Version
-std::string rpVersion = "2.1.0";       // Mathcad Add-in version number
+std::string rpVersion = "2.1.1";       // Mathcad Add-in version number
 
 // REFPROP major/minor/patch version numbers needed for function limitations and error codes
 int vMajor, vMinor, vPatch;            // Will get assigned when REFPROP loads
@@ -368,9 +373,16 @@ extern "C" BOOL WINAPI DllEntryPoint (HINSTANCE hDLL, DWORD dwReason, LPVOID lpR
             size_t index = RPPath_loaded.find_last_of("\\");              // Find the last '\' before the DLL name
             fluidPath = RPPath_loaded.substr(0, index);                   // Get path to DLL without the DLL name
             char cPath[255] = { 0 };                                      // Initialize char array cpath
-            std::copy(fluidPath.begin(), fluidPath.end(), cPath);         // Copy string fluidPath into c_str cpath.
-            cPath[fluidPath.size()] = '\0';                               // Append with a null character (not sure if needed)
-            SETPATHdll(cPath, 255);                                       // Set path to fluids library
+            if (RPPath_loaded.size() < _MAX_PATH - 4 &&                   // Not cut short by load_REFPROP (characters can be up to 4 bytes)
+                fluidPath.size() < sizeof(cPath))                         // Must fit, including the null character
+            {
+                std::copy(fluidPath.begin(), fluidPath.end(), cPath);     // Copy string fluidPath into c_str cpath (already null filled)
+                SETPATHdll(cPath, 255);                                   // Set path to fluids library
+            }
+            else
+            {
+                MessageBox(hwndDlg, "The path to the REFPROP folder is too long.\n\nFluid files may not be found.", "NIST RefProp Add-In", 0);
+            }
 
             // Look for NIST_PATH environment variable...and set path if found
             // This process occurs once when Mathcad loads the DLL, but only if
@@ -380,9 +392,16 @@ extern "C" BOOL WINAPI DllEntryPoint (HINSTANCE hDLL, DWORD dwReason, LPVOID lpR
             if ( dbvar != NULL )                                          // If NIST_PATH was set (string not null)
             {                                                             //    Use extracted user specified path
                 size_t dblen = strlen(dbvar);                             //    get length of environment string
-                char userPath[255];                                       //    SETPATH wants a char[255]
-                strcpy(userPath, dbvar);                                  //    copy string to userPath[255]
-                SETPATHdll(userPath, dblen);                              //    Set path to user specified library location
+                char userPath[255] = { 0 };                               //    SETPATH wants a char[255]
+                if (dblen < sizeof(userPath))                             //    Must fit, including the null character
+                {
+                    strcpy(userPath, dbvar);                              //    copy string to userPath[255]
+                    SETPATHdll(userPath, dblen);                          //    Set path to user specified library location
+                }
+                else
+                {
+                    MessageBox(hwndDlg, "The NIST_PATH environment variable is too long (254 characters maximum) and will be ignored.", "NIST RefProp Add-In", 0);
+                }
             }                                                             // else leave the path at default location
 
             // Get the version number of the REFPROP DLL and fix the RPVersion_loaded string to separate Major.Minor.Patch.Rev
@@ -406,11 +425,11 @@ extern "C" BOOL WINAPI DllEntryPoint (HINSTANCE hDLL, DWORD dwReason, LPVOID lpR
 
             // Check that at least REFPROP 9.1.1 is installed before loading the DLL
             // There are some version out there >9.1.1 but <10.0.0
-            if ((vMajor < 9) || ((vMajor == 9) && (vMinor < 1)) || ((vMajor == 9) && (vMinor && 1) && (vPatch < 1)))
+            if ((vMajor < 9) || ((vMajor == 9) && (vMinor < 1)) || ((vMajor == 9) && (vMinor == 1) && (vPatch < 1)))
             {
                 msg = "Add-in requires later version of REFPROP.\n\nMake sure that NIST RefProp 9.1.1 or later is installed.";
                 msg.append("\n\nNIST RefProp DLL version found: " + RPVersion_loaded);
-                MessageBox(hwndDlg, "Add-in requires later version of REFPROP.\n\nMake sure that NIST RefProp 9.1.1 or later is installed.", "NIST RefProp Add-In", 0);
+                MessageBox(hwndDlg, msg.c_str(), "NIST RefProp Add-In", 0);
                 break;
             }
 
